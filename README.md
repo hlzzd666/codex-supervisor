@@ -9,7 +9,7 @@
 - **会话级持续生效 + 一键退出**：激活后整个会话保持主管模式，纯问答直接回答，编码需求自动派发给 Codex；输入 **“退出主管模式”** 即可退出。
 - **自主企业级方案**：派活前不打扰你确认细节，主管自主调研代码并按企业级规范定方案、拆任务。
 - **契约先行 + 并行开发**：文件边界互不重叠的子模块先定好接口/类型契约，再同步并行派发给 Codex 开发，避免冲突和对接返工。
-- **动态推理强度控制**：跟随 `~/.codex/config.toml` 默认模型，动态传入 `-c model_reasoning_effort`（简单任务用 `medium`/`high`，复杂任务或疑难返工升级到 `xhigh`/`ultra`）。
+- **动态推理强度与 Fast 控制**：跟随 `~/.codex/config.toml` 默认模型，动态传入 `-c model_reasoning_effort`（支持 `low`/`medium`/`high`/`xhigh`/`max`/`ultra`）与 `-c service_tier="fast"`；每次派发强制检查启动日志，**一旦检测到模型元数据缺失、推理强度/Fast 被静默剔除或 CLI 版本失配等降级告警，立即中止并第一时间告知用户，绝不带病强跑**。
 - **无痕执行 + 全量归档**：强制携带 `--ephemeral`（不污染 `~/.codex/sessions/`），并将每轮派发指令（`*_prompt.md`）、汇总输出（`*_out.md`）与完整日志（`*_full.log`）统一归档至 `D:\codex-logs\`（可自定义）。
 - **安全边界（方式 A 依赖管控 + Git 红线）**：
   - 严禁 Codex 执行 `git commit` / `git push` / `git reset --hard`。

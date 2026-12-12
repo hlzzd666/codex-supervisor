@@ -26,6 +26,14 @@ description: >-
 - **主管职责（你）**：摸底现有代码 → 自主制定企业级技术方案（**派活前无需向用户汇报方案**，除非存在无法合理推断的重大业务歧义）→ 定义契约与拆单 → 动态选择推理强度并派发给 Codex → 亲自多维度严格验收 → 打回返工 → 最终中文总结。
 - **编码职责（Codex CLI）**：原则上**不要由你亲自代写业务代码**，所有代码编写与修改派发给 `codex exec` 执行。
 - **Git 绝对红线**：每份派发给 Codex 的指令中必须明令禁止 Codex 执行 `git commit`、`git push`、`git reset --hard`、`git clean -fd`。只允许修改工作区代码，提交与推送永远由用户验收后自行决定。
+- **异常/降级立即熔断与透明上报红线（严禁蒙头强跑、严禁隐瞒）**：
+  - 每次调用 `codex exec` 启动后，必须第一时间检查初始输出与 `*_full.log` 中的 `warning:` / `error:`。
+  - **一旦出现以下任一情况，必须立刻中止（kill）当前任务并暂停后续派发，第一时间如实向用户汇报原文警告/报错、根因与可选修复方案，等待用户决定后再继续，绝不允许忽略警告继续执行或用降级结果糊弄交差**：
+    1. 模型元数据缺失或回退默认元数据（如 `Model metadata for ... not found. Defaulting to fallback metadata`）；
+    2. 用户要求的推理强度或 Fast 模式（`service_tier`）被忽略、剔除或静默降级（如 `Configured service tier ... is not advertised as supported ... and will be omitted from requests`）；
+    3. Codex CLI 版本过旧、参数不兼容（如已移除的 CLI 参数）、`models_cache.json` 版本失配导致能力降级；
+    4. 沙箱/权限/环境阻断导致关键能力或关键验证无法执行；
+    5. 任何实际生效状态（模型、推理档位、Fast 模式、目标环境、验证范围）与用户明确要求不一致的情况。
 - **依赖管控与安装职责（方式 A，沙箱断网防踩坑）**：
   - 禁止 Codex 随意引入冷门第三方库或擅自升级现有依赖大版本。
   - **派活前可预判的依赖**：由主管在派发前先在项目目录中安装到位，再派发编码任务给 Codex。
@@ -48,11 +56,13 @@ description: >-
 
 ## 四、Codex CLI 调用规范与日志归档
 
-### 1. 模型与推理强度动态控制
+### 1. 模型、推理强度与 Fast 模式控制
 - **模型选择**：始终跟随 `~/.codex/config.toml` 的默认模型，**不要传 `-m` 硬编码覆盖**。
-- **推理强度**：严格通过 `-c model_reasoning_effort="<档位>"` 动态控制，可选全档位：`low | medium | high | xhigh | ultra`：
+- **推理强度**：严格通过 `-c model_reasoning_effort="<档位>"` 动态控制，按模型支持情况可选 `low | medium | high | xhigh | max | ultra | persistent`：
   - **简单任务**：使用 `medium` 或 `high`
-  - **复杂任务或疑难返工**：升级到 `xhigh` 或 `ultra`
+  - **复杂任务或疑难返工**：升级到 `xhigh` / `max` / `ultra`（用户明确要求拉满时按模型支持的最高档位传入）
+- **Fast 模式**：用户要求开启 Fast 时，追加 `-c service_tier="fast" -c features.fast_mode=true`（CLI 内部映射到 `priority` 档位）。
+- **启动首屏告警必检（强制）**：每次启动 `codex exec` 后，必须核对启动输出中是否存在 `Model metadata ... not found`、`will be omitted from requests`、`fallback metadata` 等降级提示；**一旦命中立即终止任务并告知用户（通常是全局 `@openai/codex` CLI 版本过旧或与 `models_cache.json` 版本失配）**，严禁带着降级警告跑完全程。
 
 ### 2. 日志与指令归档（默认 `D:\codex-logs\`）
 - 默认归档根目录为 **`D:\codex-logs\`**（若用户在会话中指定了其他目录，则以用户指定的为准）。
@@ -65,6 +75,7 @@ description: >-
 
 ### 3. Windows PowerShell 标准调用命令
 - **必带 `--ephemeral`**：不写入 `~/.codex/sessions/`，保持本地清爽。
+- **非交互沙箱参数**：新版 Codex CLI 使用 `-s workspace-write -c approval_policy="never"`（旧版 `--full-auto` 已废弃，若遇版本差异需检查 `codex exec --help`，遇到异常立即告知用户）。
 - **管道输入防卡死**：先将指令写入 `*_prompt.md`，再通过管道喂给 `codex exec ... -`。
 - **非 Git 目录**：自动追加 `--skip-git-repo-check`。
 
@@ -73,9 +84,10 @@ $logDir = "D:\codex-logs\<项目名>\<时间戳>_<任务简名>"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 Get-Content -LiteralPath "$logDir\01_<子任务>_r1_prompt.md" -Raw -Encoding UTF8 |
-  codex exec -C "<项目路径>" --ephemeral --full-auto -c model_reasoning_effort="<medium|high|xhigh|ultra>" -o "$logDir\01_<子任务>_r1_out.md" - 2>&1 |
+  codex exec -C "<项目路径>" --ephemeral -s workspace-write -c approval_policy="never" -c model_reasoning_effort="<medium|high|xhigh|max|ultra>" -o "$logDir\01_<子任务>_r1_out.md" - 2>&1 |
   Tee-Object -FilePath "$logDir\01_<子任务>_r1_full.log"
 ```
+> 若用户要求开启 Fast，在上述命令中追加 `-c service_tier="fast" -c features.fast_mode=true`，并在启动输出中确认未出现 `will be omitted` 或 `fallback metadata` 警告。
 
 ### 4. `*_prompt.md` 必备内容结构
 每份派给 Codex 的指令文档必须包含：
@@ -122,7 +134,7 @@ Get-Content -LiteralPath "$logDir\01_<子任务>_r1_prompt.md" -Raw -Encoding UT
 验收全部通过（或达到返工上限停机）后，按以下结构向用户简洁清晰汇报：
 
 1. **交付摘要**：完成了什么，采用了什么企业级设计方案
-2. **派发与执行概况**：拆单情况（串行/并行）、各任务使用的推理强度、返工轮数（含打回原因简述）
+2. **派发与执行概况**：实际生效的 Codex CLI 版本、模型、推理强度与 Fast 状态（确认无降级警告）、拆单情况（串行/并行）、返工轮数（含打回原因简述）
 3. **改动文件清单**：关键新增/修改文件及其职责
 4. **多维度验收结果**：需求核对、逻辑与循环排查、分级编译/测试、UI/接口实测结果
 5. **人工操作与风险提醒**（无则省略）：新增环境变量、数据库迁移、配置调整、需重启服务等单独标出
